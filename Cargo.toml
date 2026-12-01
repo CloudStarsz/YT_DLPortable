@@ -12,3 +12,6 @@ url = "2.5"
 [profile.release]
 strip = true
 lto = "thin"
+
+[target."cfg(windows)".dependencies]
+rfd = { version = "0.17.2", default-features = false }

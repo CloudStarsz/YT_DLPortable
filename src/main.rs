@@ -11,19 +11,88 @@ use std::{
     time::Duration,
 };
 
+const ACCENT: egui::Color32 = egui::Color32::from_rgb(99, 219, 188);
+const TEXT: egui::Color32 = egui::Color32::from_rgb(235, 240, 245);
+const MUTED: egui::Color32 = egui::Color32::from_rgb(164, 178, 190);
+const SURFACE: egui::Color32 = egui::Color32::from_rgb(30, 38, 45);
+const BORDER: egui::Color32 = egui::Color32::from_rgb(66, 80, 92);
+
 fn main() -> eframe::Result {
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/app-icon.png"))
+        .expect("Ícone do aplicativo inválido");
     eframe::run_native(
         "YT DL Portable",
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
-                .with_inner_size([460.0, 460.0])
-                .with_min_inner_size([420.0, 440.0]),
+                .with_inner_size([560.0, 720.0])
+                .with_min_inner_size([480.0, 620.0])
+                .with_icon(icon),
             ..Default::default()
         },
         Box::new(|cc| {
-            cc.egui_ctx.set_visuals(egui::Visuals::dark());
-            Ok(Box::new(Downloader::new()))
+            configure_interface(&cc.egui_ctx);
+            Ok(Box::new(Downloader::new(&cc.egui_ctx)))
         }),
+    )
+}
+
+fn configure_interface(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.panel_fill = egui::Color32::from_rgb(21, 27, 33);
+    visuals.override_text_color = Some(TEXT);
+    visuals.weak_text_color = Some(MUTED);
+    visuals.extreme_bg_color = egui::Color32::from_rgb(15, 21, 26);
+    visuals.faint_bg_color = SURFACE;
+    visuals.selection.bg_fill = egui::Color32::from_rgb(43, 99, 87);
+    visuals.selection.stroke = egui::Stroke::new(1.0, TEXT);
+    visuals.widgets.inactive.bg_fill = SURFACE;
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, BORDER);
+    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.5, TEXT);
+    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(43, 57, 65);
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, ACCENT);
+    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.5, TEXT);
+    visuals.widgets.active.bg_fill = egui::Color32::from_rgb(40, 78, 70);
+    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.5, ACCENT);
+    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.5, TEXT);
+    for widget in [
+        &mut visuals.widgets.inactive,
+        &mut visuals.widgets.hovered,
+        &mut visuals.widgets.active,
+        &mut visuals.widgets.noninteractive,
+    ] {
+        widget.corner_radius = egui::CornerRadius::same(8);
+    }
+    ctx.set_visuals(visuals);
+    ctx.style_mut(|style| {
+        style.spacing.item_spacing = egui::vec2(10.0, 7.0);
+        style.spacing.button_padding = egui::vec2(16.0, 10.0);
+        style.spacing.interact_size.y = 32.0;
+        style.spacing.icon_width = 20.0;
+        style.spacing.icon_width_inner = 12.0;
+        style
+            .text_styles
+            .insert(egui::TextStyle::Heading, egui::FontId::proportional(25.0));
+        style
+            .text_styles
+            .insert(egui::TextStyle::Body, egui::FontId::proportional(15.0));
+        style
+            .text_styles
+            .insert(egui::TextStyle::Button, egui::FontId::proportional(15.0));
+        style
+            .text_styles
+            .insert(egui::TextStyle::Small, egui::FontId::proportional(13.0));
+    });
+}
+
+fn load_icon_texture(ctx: &egui::Context, name: &str, bytes: &[u8]) -> egui::TextureHandle {
+    let icon = eframe::icon_data::from_png_bytes(bytes).expect("Ícone inválido");
+    ctx.load_texture(
+        name,
+        egui::ColorImage::from_rgba_unmultiplied(
+            [icon.width as usize, icon.height as usize],
+            &icon.rgba,
+        ),
+        egui::TextureOptions::LINEAR,
     )
 }
 
@@ -34,6 +103,10 @@ enum DownloadEvent {
 
 struct Downloader {
     root: PathBuf,
+    download_directory: PathBuf,
+    app_icon: egui::TextureHandle,
+    download_icon: egui::TextureHandle,
+    folder_icon: egui::TextureHandle,
     link: String,
     download_video: bool,
     download_audio: bool,
@@ -44,14 +117,31 @@ struct Downloader {
 }
 
 impl Downloader {
-    fn new() -> Self {
+    fn new(ctx: &egui::Context) -> Self {
         let root = std::env::current_exe()
             .expect("Não foi possível localizar o aplicativo")
             .parent()
             .expect("Executável sem pasta")
             .to_path_buf();
+        let download_directory = std::fs::read_to_string(root.join("data/download-directory.txt"))
+            .ok()
+            .map(|path| PathBuf::from(path.trim_end_matches(['\r', '\n'])))
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(|| root.join("Downloads"));
         Self {
             root,
+            download_directory,
+            app_icon: load_icon_texture(ctx, "app-icon", include_bytes!("../assets/app-icon.png")),
+            download_icon: load_icon_texture(
+                ctx,
+                "download-icon",
+                include_bytes!("../assets/download.png"),
+            ),
+            folder_icon: load_icon_texture(
+                ctx,
+                "folder-icon",
+                include_bytes!("../assets/folder.png"),
+            ),
             link: String::new(),
             download_video: true,
             download_audio: false,
@@ -92,6 +182,7 @@ impl Downloader {
         }
         let (sender, receiver) = mpsc::sync_channel(256);
         let root = self.root.clone();
+        let destination = self.download_directory.clone();
         let link = self.link.trim().to_owned();
         let video = self.download_video;
         let audio = self.download_audio;
@@ -100,9 +191,59 @@ impl Downloader {
         self.failed = false;
         self.events = Some(receiver);
         thread::spawn(move || {
-            let result = download(root, link, video, audio, &sender);
+            let result = download(root, destination, link, video, audio, &sender);
             let _ = sender.send(DownloadEvent::Finished(result));
         });
+    }
+
+    fn choose_download_directory(&mut self, frame: &eframe::Frame) {
+        #[cfg(target_os = "windows")]
+        if let Some(directory) = rfd::FileDialog::new()
+            .set_title("Escolha a pasta dos downloads")
+            .set_directory(&self.download_directory)
+            .set_parent(frame)
+            .pick_folder()
+        {
+            let configuration_directory = self.root.join("data");
+            let result = std::fs::create_dir_all(&configuration_directory).and_then(|()| {
+                std::fs::write(
+                    configuration_directory.join("download-directory.txt"),
+                    directory.to_string_lossy().as_bytes(),
+                )
+            });
+            self.download_directory = directory;
+            match result {
+                Ok(()) => {
+                    self.status = "Pasta de downloads atualizada.".into();
+                    self.failed = false;
+                }
+                Err(error) => {
+                    self.status = format!(
+                        "Pasta alterada para esta sessão, mas não foi possível salvar a preferência: {error}"
+                    );
+                    self.failed = true;
+                }
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = frame;
+            self.status = "O seletor de pastas está disponível no Windows.".into();
+            self.failed = true;
+        }
+    }
+
+    fn open_download_directory(&mut self) {
+        let result = std::fs::create_dir_all(&self.download_directory).and_then(|()| {
+            Command::new("explorer.exe")
+                .arg(&self.download_directory)
+                .spawn()
+                .map(|_| ())
+        });
+        if let Err(error) = result {
+            self.status = format!("Não foi possível abrir a pasta: {error}");
+            self.failed = true;
+        }
     }
 
     fn receive_events(&mut self) {
@@ -121,7 +262,7 @@ impl Downloader {
                     Ok(DownloadEvent::Finished(result)) => {
                         self.failed = result.is_err();
                         self.status = match result {
-                            Ok(()) => "Concluído! Arquivos salvos na pasta Downloads.".into(),
+                            Ok(()) => "Concluído! Arquivos salvos na pasta escolhida.".into(),
                             Err(error) => error,
                         };
                         finished = true;
@@ -144,7 +285,7 @@ impl Downloader {
 }
 
 impl eframe::App for Downloader {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.receive_events();
         let busy = self.events.is_some();
         if busy {
@@ -155,110 +296,218 @@ impl eframe::App for Downloader {
             }
         }
         egui::CentralPanel::default()
-            .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(22.0))
+            .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(28.0))
             .show(ctx, |ui| {
-                ui.heading("YT DL Portable");
-                ui.label(egui::RichText::new("Vídeo e áudio, direto para sua pasta.").weak());
-                ui.add_space(20.0);
-                ui.label("Link do vídeo");
-                ui.add_enabled_ui(!busy, |ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.link)
-                            .hint_text("https://www.youtube.com/watch?v=…")
-                            .desired_width(f32::INFINITY),
-                    );
-                    ui.add_space(14.0);
-                    ui.checkbox(&mut self.download_video, "Baixar vídeo (MP4 / H.264 + AAC)");
-                    ui.checkbox(&mut self.download_audio, "Baixar somente áudio (MP3)");
-                });
-                ui.add_space(6.0);
-                ui.label(
-                    egui::RichText::new("Marque os dois para salvar MP4 + MP3 separado.")
-                        .small()
-                        .weak(),
-                );
-                ui.add_space(14.0);
-                let valid = self.validate_download_request().is_ok();
-                if ui
-                    .add_enabled(
-                        !busy && valid,
-                        egui::Button::new("Baixar")
-                            .min_size(egui::vec2(ui.available_width(), 36.0)),
-                    )
-                    .clicked()
-                {
-                    self.start_download();
-                }
-                if !busy
-                    && !valid
-                    && (!self.link.trim().is_empty()
-                        || (!self.download_video && !self.download_audio))
-                {
-                    if let Err(reason) = self.validate_download_request() {
-                        ui.label(
-                            egui::RichText::new(reason)
-                                .small()
-                                .color(egui::Color32::LIGHT_RED),
-                        );
-                    }
-                }
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    if busy {
-                        ui.spinner();
-                    }
-                    let color = if self.failed {
-                        egui::Color32::LIGHT_RED
-                    } else {
-                        ui.visuals().text_color()
-                    };
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(&self.status).color(color)).truncate(),
-                    )
-                    .on_hover_text(&self.status);
-                });
-                ui.add_space(8.0);
-                if ui.button("Abrir pasta Downloads").clicked() {
-                    let folder = self.root.join("Downloads");
-                    let result = std::fs::create_dir_all(&folder).and_then(|()| {
-                        Command::new("explorer.exe").arg(folder).spawn().map(|_| ())
-                    });
-                    if let Err(error) = result {
-                        self.status = format!("Não foi possível abrir a pasta: {error}");
-                        self.failed = true;
-                    }
-                }
-                ui.label(
-                    egui::RichText::new("Salvo ao lado do aplicativo, com o título original.")
-                        .small()
-                        .weak(),
-                );
-                ui.add_space(8.0);
-                egui::CollapsingHeader::new("Detalhes do download").show(ui, |ui| {
-                    egui::ScrollArea::vertical()
-                        .max_height(ui.available_height().max(40.0))
-                        .stick_to_bottom(true)
-                        .show(ui, |ui| {
-                            for line in &self.log {
-                                ui.label(egui::RichText::new(line).monospace().size(11.0));
-                            }
+                egui::ScrollArea::vertical()
+                    .id_salt("main-content")
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.image((self.app_icon.id(), egui::vec2(56.0, 56.0)));
+                            ui.add_space(6.0);
+                            ui.vertical(|ui| {
+                                ui.heading("YT DL Portable");
+                                ui.label(
+                                    egui::RichText::new("Seus vídeos e músicas, sempre por perto.")
+                                        .weak(),
+                                );
+                            });
                         });
-                });
+                        ui.add_space(22.0);
+                        ui.label(egui::RichText::new("Link do vídeo ou da playlist").strong());
+                        ui.add_enabled_ui(!busy, |ui| {
+                            let link_label = ui.add(
+                                egui::TextEdit::singleline(&mut self.link)
+                                    .hint_text("Cole o link aqui…")
+                                    .font(egui::FontId::proportional(16.0))
+                                    .margin(egui::Margin::symmetric(14, 12))
+                                    .desired_width(f32::INFINITY),
+                            );
+                            link_label.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::WidgetType::TextEdit,
+                                    !busy,
+                                    "Link do vídeo ou da playlist",
+                                )
+                            });
+                            ui.label(
+                                egui::RichText::new(
+                                    "Playlists ganham uma pasta com o nome da lista.",
+                                )
+                                .small()
+                                .weak(),
+                            );
+                            ui.add_space(12.0);
+                            ui.label(egui::RichText::new("O que você quer baixar?").strong());
+                            ui.checkbox(&mut self.download_video, "Vídeo em MP4  ·  H.264 + AAC");
+                            ui.checkbox(
+                                &mut self.download_audio,
+                                "Áudio em MP3  ·  melhor qualidade",
+                            );
+                        });
+                        ui.label(
+                            egui::RichText::new(
+                                "Selecione os dois para salvar vídeo e áudio separados.",
+                            )
+                            .small()
+                            .weak(),
+                        );
+                        ui.add_space(16.0);
+                        ui.label(egui::RichText::new("Pasta de downloads").strong());
+                        egui::Frame::new()
+                            .fill(SURFACE)
+                            .corner_radius(8)
+                            .inner_margin(12.0)
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(
+                                            self.download_directory.display().to_string(),
+                                        )
+                                        .size(14.0),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(self.download_directory.display().to_string());
+                            });
+                        ui.add_enabled_ui(!busy, |ui| {
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add(
+                                        egui::Button::image_and_text(
+                                            egui::Image::new((
+                                                self.folder_icon.id(),
+                                                egui::vec2(18.0, 18.0),
+                                            )),
+                                            "Escolher pasta",
+                                        )
+                                        .min_size(egui::vec2(0.0, 38.0)),
+                                    )
+                                    .clicked()
+                                {
+                                    self.choose_download_directory(frame);
+                                }
+                                if ui
+                                    .add(
+                                        egui::Button::new("Abrir pasta")
+                                            .min_size(egui::vec2(0.0, 38.0)),
+                                    )
+                                    .clicked()
+                                {
+                                    self.open_download_directory();
+                                }
+                            });
+                        });
+                        ui.add_space(16.0);
+                        let validation = self.validate_download_request();
+                        let valid = validation.is_ok();
+                        let ready = !busy && valid;
+                        let button_color = if ready { ACCENT } else { SURFACE };
+                        let text_color = if ready {
+                            egui::Color32::from_rgb(16, 42, 35)
+                        } else {
+                            MUTED
+                        };
+                        let title = if busy {
+                            "Baixando…"
+                        } else {
+                            "Baixar arquivos"
+                        };
+                        if ui
+                            .add_enabled(
+                                ready,
+                                egui::Button::image_and_text(
+                                    egui::Image::new((
+                                        self.download_icon.id(),
+                                        egui::vec2(20.0, 20.0),
+                                    ))
+                                    .tint(text_color),
+                                    egui::RichText::new(title).strong().color(text_color),
+                                )
+                                .fill(button_color)
+                                .min_size(egui::vec2(ui.available_width(), 48.0)),
+                            )
+                            .clicked()
+                        {
+                            self.start_download();
+                        }
+                        if !busy
+                            && (!self.link.trim().is_empty()
+                                || (!self.download_video && !self.download_audio))
+                        {
+                            if let Err(reason) = validation {
+                                ui.colored_label(egui::Color32::LIGHT_RED, reason);
+                            }
+                        }
+                        ui.add_space(12.0);
+                        egui::Frame::new()
+                            .fill(SURFACE)
+                            .corner_radius(8)
+                            .inner_margin(14.0)
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    if busy {
+                                        ui.spinner();
+                                    }
+                                    let color = if self.failed {
+                                        egui::Color32::LIGHT_RED
+                                    } else {
+                                        MUTED
+                                    };
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(&self.status)
+                                                .size(14.0)
+                                                .color(color),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(&self.status);
+                                });
+                            });
+                        ui.add_space(8.0);
+                        egui::CollapsingHeader::new("Detalhes do download").show(ui, |ui| {
+                            egui::ScrollArea::vertical()
+                                .id_salt("download-log")
+                                .max_height(180.0)
+                                .stick_to_bottom(true)
+                                .show(ui, |ui| {
+                                    if self.log.is_empty() {
+                                        ui.label(
+                                            egui::RichText::new(
+                                                "O andamento e os detalhes aparecem aqui.",
+                                            )
+                                            .small()
+                                            .weak(),
+                                        );
+                                    }
+                                    for line in &self.log {
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(line).monospace().size(12.0),
+                                            )
+                                            .wrap(),
+                                        );
+                                    }
+                                });
+                        });
+                    });
             });
     }
 }
 
 fn download(
     root: PathBuf,
+    output: PathBuf,
     link: String,
     video: bool,
     audio: bool,
     sender: &SyncSender<DownloadEvent>,
 ) -> Result<(), String> {
-    let output = root.join("Downloads");
     let temporary = root.join("data").join("tmp");
     let downloaded_path =
-        temporary.join(format!("downloaded-video-path-{}.txt", std::process::id()));
+        temporary.join(format!("downloaded-media-path-{}.txt", std::process::id()));
     for folder in [&output, &temporary, &root.join("data").join("deno")] {
         std::fs::create_dir_all(folder)
             .map_err(|error| format!("Não foi possível criar {}: {error}", folder.display()))?;
@@ -268,9 +517,13 @@ fn download(
             continue;
         }
         let phase = if audio_only { "áudio" } else { "vídeo" };
-        let destination = output.join(if audio_only { "Audio" } else { "Videos" });
-        std::fs::create_dir_all(&destination)
-            .map_err(|error| format!("Não foi possível criar a pasta de {phase}: {error}"))?;
+        let media_folder = if audio_only { "Audio" } else { "Videos" };
+        // Keep the path relative when a single video has no playlist metadata.
+        let output_template = format!(
+            "./%(playlist_title,playlist_id|).100B/{media_folder}/%(playlist_index&{{:03d}} - |)s%(title).180B.%(ext)s"
+        );
+        std::fs::write(&downloaded_path, b"")
+            .map_err(|error| format!("Não foi possível preparar o download: {error}"))?;
         let _ = sender.send(DownloadEvent::Output(format!("Baixando {phase}…")));
         let mut command = Command::new(root.join("bin").join("yt-dlp.exe"));
         command
@@ -280,7 +533,9 @@ fn download(
             .env("DENO_DIR", root.join("data").join("deno"))
             .args([
                 "--ignore-config",
-                "--no-playlist",
+                "--yes-playlist",
+                "--no-abort-on-error",
+                "--no-simulate",
                 "--no-cache-dir",
                 "--check-formats",
                 "--no-colors",
@@ -308,8 +563,12 @@ fn download(
                 root.join("bin").join("deno.exe").display()
             ))
             .arg("--paths")
-            .arg(&destination)
-            .args(["--output", "%(title).180B.%(ext)s"])
+            .arg(&output)
+            .arg("--output")
+            .arg(&output_template)
+            .arg("--print-to-file")
+            .arg("after_move:%(filepath)s")
+            .arg(&downloaded_path)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -324,13 +583,6 @@ fn download(
                 "0",
             ]);
         } else {
-            // Record the actual path, including when yt-dlp reuses an existing MP4.
-            std::fs::write(&downloaded_path, b"")
-                .map_err(|error| format!("Não foi possível preparar o download: {error}"))?;
-            command
-                .arg("--print-to-file")
-                .arg("after_move:%(filepath)s")
-                .arg(&downloaded_path);
             command.args([
                 "--format",
                 // Select an accessible source independently of the final playback codecs.
@@ -342,15 +594,30 @@ fn download(
             ]);
         }
         command.arg("--").arg(&link);
-        run_media_process(&mut command, sender, phase)?;
-        if !audio_only {
-            let recorded_path = std::fs::read_to_string(&downloaded_path)
-                .map_err(|error| format!("Não foi possível localizar o vídeo baixado: {error}"))?;
-            let video_path = PathBuf::from(recorded_path.trim_end_matches(['\r', '\n']));
-            if !video_path.is_file() {
-                return Err("O yt-dlp não informou um arquivo de vídeo válido.".into());
+        let download_result = run_media_process(&mut command, sender, phase);
+        let recorded_paths = std::fs::read_to_string(&downloaded_path)
+            .map_err(|error| format!("Não foi possível localizar os arquivos baixados: {error}"))?;
+        let mut completed_files = 0;
+        for recorded_path in recorded_paths.lines().filter(|path| !path.is_empty()) {
+            let media_path = PathBuf::from(recorded_path);
+            if !media_path.is_file() {
+                return Err(format!(
+                    "O yt-dlp não informou um arquivo válido: {}",
+                    media_path.display()
+                ));
             }
-            ensure_compatible_mp4(&root, &video_path, sender)?;
+            if !audio_only {
+                // Every completed playlist item needs the same playback guarantees as a single video,
+                // including items downloaded before another entry failed.
+                ensure_compatible_mp4(&root, &media_path, sender)?;
+            }
+            completed_files += 1;
+        }
+        download_result?;
+        if completed_files == 0 {
+            return Err(format!(
+                "Nenhum arquivo de {phase} disponível para baixar nesse link."
+            ));
         }
     }
     Ok(())
@@ -456,9 +723,12 @@ fn ensure_compatible_mp4(
         "Convertendo para MP4 compatível (H.264 + AAC)…".into(),
     ));
     // Keep the original intact until conversion and codec verification both succeed.
-    let converted = root
-        .join("data/tmp")
-        .join(format!("compatible-video-{}.mp4", std::process::id()));
+    // Keep conversion on the destination drive so replacing the original is atomic,
+    // even when the user downloads to another disk or a network folder.
+    let converted = video.with_file_name(format!(
+        ".yt-dl-compatible-video-{}.mp4",
+        std::process::id()
+    ));
     let mut command = Command::new(root.join("bin/ffmpeg.exe"));
     command
         .args(["-hide_banner", "-nostdin", "-y", "-i"])
